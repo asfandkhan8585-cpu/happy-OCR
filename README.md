@@ -45,7 +45,7 @@ If a submit fails, the page reloads with a fresh captcha and the extension tries
 
 ## 2. Get the model on its own
 
-Download `happy-ocr-model.onnx` ([latest release](https://github.com/asfandkhan8585-cpu/happy-OCR/releases/latest)) if you want to use the recognizer without the extension. It is a 6.4 MB ONNX file that runs with `onnxruntime` (Python, Node, browser/WASM, ...).
+Download `happy-ocr-model.onnx` ([latest release](https://github.com/asfandkhan8585-cpu/happy-OCR/releases/latest)) if you want to use the recognizer without the extension. It is a 13.3 MB ONNX file that runs with `onnxruntime` (Python, Node, browser/WASM, ...).
 
 **Interface**
 
@@ -83,12 +83,12 @@ print(text)
 
 | | |
 |---|---|
-| **File size** | **6.4 MB** (`happy-ocr-model.onnx`) |
-| Parameters | 1.6 million |
-| Type | CNN + bidirectional GRU, trained with CTC loss (a CRNN) |
-| Trained on | ~1.7 million synthetic captchas generated on the fly, from random initialization |
-| Training time | about 1.3 hours on one laptop GPU (RTX 4050) |
-| Accuracy | 84% on synthetic test captchas, 11 of 22 on real screenshots (details below) |
+| **File size** | **13.3 MB** (`happy-ocr-model.onnx`) |
+| Parameters | 3.3 million |
+| Type | CNN (6 conv + 2 residual blocks) + bidirectional GRU, trained with CTC loss (a CRNN) |
+| Trained on | synthetic captchas generated on the fly, from random initialization |
+| Training time | about 2 hours on an Apple M1 Max (MPS) |
+| Accuracy | 97% exact-match on a held-out synthetic test set drawn to match the real captcha's font, character set and glyph size; 91% on the broader original generator (details below) |
 
 Full write-up, including the training setup, the layout bug I found and fixed, and the training curve: **[docs/TRAINING.md](docs/TRAINING.md)**.
 
@@ -122,22 +122,26 @@ It is built for this one captcha style. It will not read arbitrary text, other s
 
 **No labelled dataset exists for this captcha, so the training data is generated.** `train/gen.py` draws fresh synthetic captchas that imitate the real ones: random 6-character strings, six bold fonts, rotation up to ±32°, per-letter muted dark colors, tinted backgrounds, pastel clutter, 2-4 thick dark Bezier lines drawn over the text, 250-600 speckle dots, and random down-scaling and blur to match the pixelated look. Every training step sees brand-new images, so there is no fixed dataset to memorize.
 
-**Network** (`train/train.py`, 1.6 M parameters): 6 convolution layers with batch-norm (3→32→64→128→128→192→192) that shrink the image to 4x50 features, a linear layer, a 2-layer bidirectional GRU, and a 63-way output trained with **CTC loss** (so no per-character boxes are needed).
+**Network** (`train/train.py`, 3.3 M parameters): 6 convolution layers with batch-norm plus 2 residual blocks (up to 256 channels) that shrink the image to 4x50 features, a linear layer, a 2-layer bidirectional GRU, and a 63-way output trained with **CTC loss** (so no per-character boxes are needed).
 
-**Training**: AdamW, one-cycle learning rate peaking at 2e-3, batch size 128, on a single laptop GPU (RTX 4050). The model started from random weights; it is not a fine-tune of PaddleOCR, Tesseract or any other OCR model.
+**Training**: AdamW, one-cycle learning rate, batch size 128, EMA-averaged weights, on an Apple M1 Max (MPS); it also runs on CUDA. The model started from random weights; it is not a fine-tune of PaddleOCR, Tesseract or any other OCR model.
 
 **What went wrong first, and the fix.** My first generator spread the six letters across the whole image width. The model scored 80% on its own synthetic images and **0 of 22** on real screenshots: it read the first few letters fine and invented the rest. Looking at real captchas showed the text only covers the left ~60% of the image, with tighter spacing. After fixing the layout and training 10,000 more steps from those weights, real-screenshot accuracy went from 0 to about half.
 
 ### Results
 
-| Test | Result |
-|---|---|
-| 500 held-out synthetic captchas | **84%** exact-match (all 6 characters right) |
-| 22 real AMS captcha screenshots | **11 / 22 (50%)** exact-match |
-| Off-the-shelf PaddleOCR PP-OCRv5, same kind of screenshots | 1 of the 4 I could label with certainty (and it needed hand-built image cleaning) |
-| Author's own use on the live site | Informal: reliable so far. Not a measured benchmark |
+The current model was retrained after the generator was corrected to match the real captcha's font (DejaVu Sans Bold), its ~32-character working set, and its glyph size. Both tests below are 2,500 held-out synthetic images, scored once by `train/evaluate.py`:
 
-Be careful with those numbers: 18 of the 22 real labels are my own reading of the screenshots, so a few "errors" may be my mistakes, and I tuned the generator while looking at those same screenshots, so new captchas may score differently. The extension retries on failure, so a ~50% single-try rate still gives a good chance within three tries. Run the in-extension self-test to check it on your machine.
+| Test (2,500 held-out synthetic) | Earlier model | **Current model** |
+|---|---|---|
+| Real-matched generator (font, characters, size as above) | 56.1% exact | **97.0% exact** |
+| Original broader generator | 86.6% exact | **91.4% exact** |
+
+The real-matched set is the better proxy for the live captcha: the earlier model's 56% on it is close to its measured 50% on real screenshots. On that set the current model misreads **about 14x less often** (error 43.9% → 3.0%). The remaining errors on the original generator are dominated by `I`/`l`, which are pixel-identical in this font and do not both appear in the real captcha.
+
+**Earlier model, on real screenshots** (not re-measured for the current model — see caveats): 11 / 22 (50%) exact-match; off-the-shelf PaddleOCR PP-OCRv5 read 1 of the 4 screenshots that could be labelled with certainty, even with hand-built image cleaning.
+
+Be careful with the real-world claim: there is no large labelled set of real screenshots in this repo, so the headline numbers above are synthetic. The current model reads the 3 samples below and one further real screenshot correctly (4/4), the same as the earlier model — too few to measure a gain. To check it on your own captchas, save a handful named by their text into `train/real/` and run `python train/score_real.py`, or run the in-extension self-test.
 
 ### Why it is original
 
@@ -149,9 +153,12 @@ Be careful with those numbers: 18 of the 22 real labels are my own reading of th
 
 ```bash
 pip install -r train/requirements.txt
-python train/gen.py                 # writes sheet.png: a contact sheet of generated samples
-python train/train.py 10000         # trains, writes captcha.onnx
-python train/train.py 10000 ckpt.pt # same, starting from an earlier checkpoint
+cd train
+python gen.py                       # writes sheet.png: a contact sheet of generated samples
+python gen.py 10000 data/set.npz    # writes a fixed, labelled dataset (10k images) to inspect or reuse
+python train.py 30000               # trains on freshly generated images, writes captcha.onnx (auto-uses CUDA or Apple MPS)
+python train.py 30000 ckpt.pt       # same, starting from an earlier checkpoint
+python evaluate.py captcha.onnx test   # exact-match error on a frozen 2,500-image test set
 ```
 
 Optional: put real captcha screenshots in `train/real/` (or set `REAL_DIR`) to print a real-image score during training; the filenames and labels are listed at the top of `train.py`. `gen.py` uses DejaVu Sans Bold (from matplotlib) plus Verdana/Arial/Tahoma/Trebuchet/Segoe UI Bold when they exist on the machine. The released model used all six.

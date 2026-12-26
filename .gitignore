@@ -9,3 +9,4 @@ train/log.txt
 train/real/
 train/captcha.onnx
 real/
+train/data/

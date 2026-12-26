@@ -1,21 +1,21 @@
 # How the model was trained
 
-This is the full record of how `happy-ocr-model.onnx` (`extension/vendor/captcha.onnx`) was made. Everything here can be reproduced with the code in [`train/`](../train).
+Sections 1-7 record how the original model was made. The **currently shipped** model is a retrain with a corrected generator and a slightly larger network; what changed and the new numbers are in [section 8](#8-retrain-current-shipped-model). Everything here can be reproduced with the code in [`train/`](../train).
 
 ## The model at a glance
 
 | | |
 |---|---|
 | File | `happy-ocr-model.onnx` |
-| **Size on disk** | **6.4 MB** (6,409,392 bytes, float32 weights) |
-| Parameters | 1,600,863 (about 1.6 M) |
-| Architecture | CNN (6 conv layers) + 2-layer bidirectional GRU + CTC output |
+| **Size on disk** | **13.3 MB** (float32 weights) |
+| Parameters | 3,335,903 (about 3.3 M) |
+| Architecture | CNN (6 conv layers + 2 residual blocks) + 2-layer bidirectional GRU + CTC output |
 | Input | `[1, 3, 64, 200]` RGB, values in `[-1, 1]` |
 | Output | `[1, 50, 63]` logits: 50 time steps, 63 classes (blank + `a-z` `A-Z` `0-9`) |
 | Reads | 6-character, case-sensitive alphanumeric AMS captchas |
 | Runs on | CPU, in the browser via ONNX Runtime Web (WASM), or any ONNX runtime |
 
-For comparison, the full extension zip is 16.2 MB because it also carries the ONNX Runtime WASM engine (11 MB) and the PaddleOCR fallback model (7.8 MB). The captcha model itself is the 6.4 MB file above.
+For comparison, the full extension zip is 22.6 MB because it also carries the ONNX Runtime WASM engine and the PaddleOCR fallback model. The captcha model itself is the 13.3 MB file above.
 
 ## 1. The problem
 
@@ -120,3 +120,26 @@ python train/train.py 10000 ckpt.pt  # continue from a saved checkpoint
 ```
 
 Optionally put real screenshots in `train/real/` (or set `REAL_DIR`) to print a real-image score during training. If the model misreads a pattern on the live site, the best fix is to adjust `gen.py` so the generated captchas show that pattern (for example, tighter overlap or a different line thickness), then retrain.
+
+## 8. Retrain (current shipped model)
+
+Sections 1-7 above describe the original 1.6 M-parameter model. The shipped model was then retrained after breaking down where its errors came from.
+
+**What the errors were.** On a 2,500-image synthetic validation set the original model missed ~13.6%. The single largest cause was `I` vs `l`: in the fonts the generator used these glyphs are pixel-identical, so any image containing one was close to a coin flip. That alone accounted for ~44% of the misreads — an error the model cannot avoid, but also one the **real** captcha does not present.
+
+**What the real captcha actually uses.** The 23 labelled real captchas available (from the original author's set plus later screenshots) contain only ~32 distinct characters across 137 positions. A uniform draw from all 62 would show ~45 distinct characters in that many positions in every one of 200,000 simulations, so the real captcha is almost certainly drawn from a reduced set that omits the worst look-alikes. The real glyphs are also smaller (~28-31 px) and use a single font (DejaVu Sans Bold) rather than the six the generator mixed.
+
+**Generator change** (`gen.py`): a `real=True` mode draws from the measured 32-character set, DejaVu Sans Bold only, glyph size 24-42, with more vertical drift and off-palette inks. Training mixes real-style, "wide", and original images; the frozen validation/test sets keep the **original** ranges, and a second pair of frozen sets (`real_val`, `real_test`) uses the real-style ranges. None of the four frozen sets is ever trained on (they use reserved seed ranges).
+
+**Network change** (`train.py`): two residual blocks and a wider last CNN stage (256 channels), EMA-averaged weights with BatchNorm statistics recomputed for the averaged weights, and MPS support (`channels_last`). 3.34 M parameters.
+
+**Results** (frozen 2,500-image test sets, greedy CTC, exact-match error, measured by `evaluate.py`; test sets scored once):
+
+| Test set | Original model | Current model |
+|---|---:|---:|
+| Real-matched generator (`real_test`) | 43.9% | **3.0%** (14.4x fewer misreads) |
+| Original broader generator (`test`) | 13.4% | **8.6%** (1.6x; still bounded by `I`/`l`) |
+
+The exported ONNX matched the PyTorch checkpoint on all 2,500 test images. Single-thread CPU latency rose from ~12 ms to ~17 ms per image. The 3 repo samples and one further real screenshot are read correctly (4/4) by both models — too few to measure a real-world gain, so the headline numbers are synthetic. To score your own labelled screenshots, drop them in `train/real/` named by their text (e.g. `DhMtJA.png`) and run `python train/score_real.py`.
+
+Trained on an Apple M1 Max (MPS), ~37k steps total.

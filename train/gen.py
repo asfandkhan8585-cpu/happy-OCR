@@ -6,11 +6,15 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import matplotlib
 
 CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+# The only characters in 23 labelled real captchas (137 characters; all 62 in use would show 45+ different ones).
+# I and l were each read once, but look identical in the captcha's font, so they are treated as misreadings.
+REAL_CHARS = "abdefghjkmnrtyABDEFGHJLMNRTY2357"
 W, H = 200, 64          # model input
 BW, BH = 240, 80        # base render size
 _mpl = os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data/fonts/ttf/DejaVuSans-Bold.ttf")
 FONTS = [_mpl] + [f"C:/Windows/Fonts/{n}" for n in
                   ("verdanab.ttf", "arialbd.ttf", "tahomabd.ttf", "trebucbd.ttf", "segoeuib.ttf")]
+FONTS += [f"/System/Library/Fonts/Supplemental/{n} Bold.ttf" for n in ("Verdana", "Arial", "Tahoma", "Trebuchet MS")]
 FONTS = [f for f in FONTS if os.path.exists(f)]
 BGS = [(244, 247, 238), (238, 246, 232), (250, 244, 232), (246, 232, 240), (240, 244, 250),
        (252, 252, 250), (232, 244, 236), (248, 238, 228)]
@@ -47,9 +51,16 @@ def rnd_curve(wide):
     return bezier(p)
 
 
-def render(text=None):
+def render(text=None, wide=False, real=False):
+    """wide=True adds what the real samples show but the original ranges miss (smaller glyphs, off-palette inks,
+    more dashes, more vertical drift). Training mixes it in; the frozen val/test sets use the original ranges.
+    real=True is wide plus the font, glyph size and characters measured on real captchas."""
+    wide = wide or real
+    def ink(d):
+        if wide and random.random() < .5: return tuple(random.randint(5, 120) for _ in range(3))
+        return jit(random.choice(DARK), d)
     if text is None:
-        text = "".join(random.choice(CHARS) for _ in range(6))
+        text = "".join(random.choice(REAL_CHARS if real else CHARS) for _ in range(6))
     bg = jit(random.choice(BGS), 6)
     img = Image.new("RGB", (BW, BH), bg)
     d = ImageDraw.Draw(img)
@@ -68,8 +79,8 @@ def render(text=None):
         d.ellipse([x - rx, y - ry, x + rx, y + ry], outline=pastel(), width=1)
 
     # glyphs
-    font_path = random.choice(FONTS)
-    size = random.randint(40, 54)
+    font_path = _mpl if real else random.choice(FONTS)  # _mpl: DejaVu Sans Bold, the real font
+    size = random.randint(24, 42) if real else random.randint(26 if wide else 40, 54)
     font = ImageFont.truetype(font_path, size)
     n = len(text)
     adv = random.uniform(0.092, 0.125) * BW   # real text covers only ~60% of the width
@@ -77,21 +88,21 @@ def render(text=None):
     for i, ch in enumerate(text):
         layer = Image.new("RGBA", (size * 2, size * 2), (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
-        col = jit(random.choice(DARK), 14)
+        col = ink(14)
         ld.text((size, size), ch, font=font, fill=col + (255,), anchor="mm")
         layer = layer.rotate(random.uniform(-32, 32), resample=Image.BICUBIC)
         sc = random.uniform(0.85, 1.1)
         layer = layer.resize((int(layer.width * sc), int(layer.height * random.uniform(0.85, 1.1))), Image.BICUBIC)
         cx = x0 + adv * (i + .5) + random.uniform(-adv * .15, adv * .15)
-        cy = BH / 2 + random.uniform(-9, 9) + 4
+        cy = BH / 2 + random.uniform(-14, 14) * (wide or 9 / 14) + 4
         img.paste(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)), layer)
 
     # dark wavy lines over the text
     d = ImageDraw.Draw(img)
     for _ in range(random.randint(2, 4)):
-        d.line(rnd_curve(True), fill=jit(random.choice(DARK), 20), width=random.choice((2, 2, 3, 3)))
-    for _ in range(random.randint(0, 3)):
-        c = jit(random.choice(DARK), 20)
+        d.line(rnd_curve(True), fill=ink(20), width=random.choice((2, 2, 3, 3)))
+    for _ in range(random.randint(0, 8 if wide else 3)):
+        c = ink(20)
         x, y = random.randint(0, BW), random.randint(0, BH)
         d.line([(x, y), (x + random.randint(-15, 15), y + random.randint(-15, 15))], fill=c, width=2)
 
@@ -110,7 +121,19 @@ def render(text=None):
     return np.asarray(img), text
 
 
+def one(seed):  # dataset image number `seed`: half real-style, a quarter wide, a quarter original
+    random.seed(seed)
+    return render(wide=seed % 4 == 0, real=seed % 2 == 1)
+
+
 if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 2:  # gen.py N out.npz: a fixed labelled set, seeds 3000000.. (val/test use 1000000.., 2000000..)
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(8) as ex:
+            ims, ls = zip(*ex.map(one, range(3_000_000, 3_000_000 + int(sys.argv[1])), chunksize=100))
+        np.savez_compressed(sys.argv[2], x=np.stack(ims), y=np.array(ls))
+        sys.exit(print("wrote", len(ls), "images to", sys.argv[2]))
     ims = [render()[0] for _ in range(12)]
     sheet = np.concatenate([np.concatenate(ims[i * 3:i * 3 + 3], 1) for i in range(4)], 0)
     Image.fromarray(sheet).resize((sheet.shape[1] * 2, sheet.shape[0] * 2)).save("sheet.png")
