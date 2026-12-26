@@ -69,6 +69,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     return;
   }
 
+  if (msg.type === 'ncs:open') chrome.tabs.create({ url: msg.url, openerTabId: sender.tab.id });
+
   if (msg.type === 'ncs:warm-result' && msg.target === 'bg') {
     warmState = msg.ok ? 'ready' : 'cold';
     return;
