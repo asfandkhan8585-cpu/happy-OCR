@@ -3,10 +3,10 @@ chrome.storage.sync.get(['enabled', 'autoOpen'], ({ enabled, autoOpen }) => {
   if (enabled === false) return;
   let armed = autoOpen && /\/(verify|login)\.php/.test(document.referrer) &&
     performance.getEntriesByType('navigation')[0].type === 'navigate';
-  const name = tile => tile.querySelector('.dx-card-name').textContent.trim();
+  const name = tile => tile.querySelector('.dx-card-name')?.textContent.trim();
   const scan = () => {
     const tiles = [...document.querySelectorAll('a[data-service-tile]:not([hidden])')];
-    chrome.storage.sync.set({ portals: tiles.map(name) });
+    chrome.storage.local.set({ portals: tiles.map(name).filter(Boolean) });
     const pick = armed && tiles.find(tile => name(tile) === autoOpen);
     if (!pick) return;
     armed = false;
