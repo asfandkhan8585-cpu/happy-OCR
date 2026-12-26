@@ -36,7 +36,7 @@ That is the whole install, and it is one-time. Chrome does not let you install a
 | Fill without submitting | **Fill only** |
 | Get a new captcha | **New picture** |
 | Pin the captcha image or input by hand | `Alt+click` it (if the page layout ever changes) |
-| Settings | Toolbar popup: auto-solve, auto-submit, retry limit, minimum confidence, pre-warm |
+| Settings | Toolbar popup: auto-solve, auto-submit, retry limit, minimum confidence, pre-warm, portal to open after sign-in |
 | Check accuracy without logging in | Popup → **Run self-test** |
 
 If a submit fails, the page reloads with a fresh captcha and the extension tries again, up to the retry limit (default 3).

@@ -1,6 +1,6 @@
 # Privacy Policy: happy-OCR
 
-_Last updated: 19 December 2026_
+_Last updated: 26 December 2026_
 
 happy-OCR is a Chrome extension that reads the verification captcha on the AMS login page (`https://ams.nust.edu.pk/`) and fills it in for you.
 
@@ -12,7 +12,7 @@ happy-OCR is a Chrome extension that reads the verification captcha on the AMS l
 
 **What is stored**
 
-Only your extension settings (for example auto-submit and the retry limit), saved with Chrome's `storage` API in your browser. Nothing is sent anywhere.
+Only your extension settings (for example auto-submit and the retry limit) and the names of the portals AMS shows you, saved with Chrome's `storage` API in your browser. Nothing is sent anywhere.
 
 **Third parties**
 

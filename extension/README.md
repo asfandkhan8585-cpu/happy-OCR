@@ -61,7 +61,7 @@ next pass runs against the fresh captcha, capped by the retry limit.
 - Alt+S solves now
 - Alt+click an image or an input pins it manually
 - Panel: Solve, Fill only, New picture, Copy
-- Popup: toggles, pre-warm, retry limit, confidence floor
+- Popup: toggles, pre-warm, portal to open after sign-in, retry limit, confidence floor
 
 ## Demo script
 

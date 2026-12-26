@@ -3,10 +3,19 @@ const DEFAULTS = {
   minConfidence: 50, prewarm: true, showPanel: true
 };
 const ids = ['enabled', 'autoSolve', 'autoSubmit', 'prewarm', 'maxRetries',
-             'minConfidence', 'showPanel'];
+             'minConfidence', 'showPanel', 'autoOpen'];
 
 async function load() {
   const cfg = { ...DEFAULTS, ...(await chrome.storage.sync.get(null)) };
+  const { portals = [] } = await chrome.storage.local.get('portals');
+  const select = document.getElementById('autoOpen');
+  // Keep the saved pick listed even if AMS hid it last time, so save() cannot drop it.
+  for (const name of new Set([...portals, cfg.autoOpen])) {
+    if (name) select.add(new Option(name));
+  }
+  if (select.length === 1) {
+    document.getElementById('toast').textContent = 'Sign in to AMS once to list your portals.';
+  }
   for (const id of ids) {
     const el = document.getElementById(id);
     if (!el) continue;
